@@ -1,0 +1,21 @@
+! ============================================================
+! ISP  |  Cisco ISR 4331 (simulated Internet provider - lab only)
+! Loopback 8.8.8.8 stands in for a public Internet host
+! ============================================================
+enable
+configure terminal
+!
+hostname ISP
+no ip domain-lookup
+!
+interface GigabitEthernet0/0/0
+ description Link to customer R1
+ ip address 203.0.113.1 255.255.255.252
+ no shutdown
+!
+interface Loopback0
+ description Simulated Internet host
+ ip address 8.8.8.8 255.255.255.255
+!
+end
+write memory

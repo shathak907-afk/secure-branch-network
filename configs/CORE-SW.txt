@@ -1,0 +1,203 @@
+! ============================================================
+! CORE-SW  |  Cisco Catalyst 3650-24PS (Layer 3 core switch)
+! Role: Inter-VLAN routing, DHCP server, security ACLs, OSPF
+! ============================================================
+enable
+configure terminal
+!
+hostname CORE-SW
+no ip domain-lookup
+ip domain-name branch.local
+service password-encryption
+service timestamps log datetime msec
+enable secret Cisc0@Core
+username netadmin privilege 15 secret Adm1n@2026
+banner motd ^ Authorized access only. All activity is logged. ^
+no ip http server
+no ip http secure-server
+!
+! ---------- VLANs ----------
+vlan 10
+ name ADMIN
+vlan 20
+ name IT
+vlan 30
+ name STAFF
+vlan 40
+ name CCTV
+vlan 50
+ name GUEST
+vlan 60
+ name SERVERS
+vlan 99
+ name MGMT
+vlan 999
+ name BLACKHOLE
+!
+spanning-tree mode rapid-pvst
+spanning-tree vlan 10,20,30,40,50,60,99 root primary
+!
+ip routing
+!
+! ---------- DHCP (core is the DHCP server) ----------
+ip dhcp excluded-address 192.168.10.1 192.168.10.10
+ip dhcp excluded-address 192.168.20.1 192.168.20.10
+ip dhcp excluded-address 192.168.30.1 192.168.30.10
+ip dhcp excluded-address 192.168.40.1 192.168.40.10
+ip dhcp excluded-address 192.168.50.1 192.168.50.10
+!
+ip dhcp pool ADMIN
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ dns-server 192.168.60.11
+ip dhcp pool IT
+ network 192.168.20.0 255.255.255.192
+ default-router 192.168.20.1
+ dns-server 192.168.60.11
+ip dhcp pool STAFF
+ network 192.168.30.0 255.255.255.0
+ default-router 192.168.30.1
+ dns-server 192.168.60.11
+ip dhcp pool CCTV
+ network 192.168.40.0 255.255.255.0
+ default-router 192.168.40.1
+ dns-server 192.168.60.11
+ip dhcp pool GUEST
+ network 192.168.50.0 255.255.255.0
+ default-router 192.168.50.1
+ dns-server 192.168.60.11
+!
+! ---------- Security ACLs ----------
+! Guest: Internet only, no access to any internal network
+ip access-list extended GUEST-IN
+ permit udp any any eq bootps
+ permit udp any host 192.168.60.11 eq domain
+ deny ip any 192.168.0.0 0.0.255.255
+ deny ip any 10.0.0.0 0.255.255.255
+ permit ip any any
+!
+! CCTV: cameras may only talk to the NVR server (no Internet, no other VLANs)
+ip access-list extended CCTV-IN
+ permit udp any any eq bootps
+ permit ip 192.168.40.0 0.0.0.255 host 192.168.60.10
+ deny ip any any
+!
+! Management VLAN: reachable only from IT, MGMT itself and servers (syslog/NTP replies)
+ip access-list extended MGMT-OUT
+ permit ip 192.168.20.0 0.0.0.63 any
+ permit ip 192.168.99.0 0.0.0.15 any
+ permit ip 192.168.60.0 0.0.0.15 any
+ deny ip any any
+!
+! SSH to network devices only from IT and MGMT subnets
+ip access-list standard VTY-ACCESS
+ permit 192.168.20.0 0.0.0.63
+ permit 192.168.99.0 0.0.0.15
+ deny any
+!
+! ---------- SVIs (default gateways) ----------
+interface vlan 10
+ description ADMIN gateway
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+interface vlan 20
+ description IT gateway
+ ip address 192.168.20.1 255.255.255.192
+ no shutdown
+interface vlan 30
+ description STAFF gateway
+ ip address 192.168.30.1 255.255.255.0
+ no shutdown
+interface vlan 40
+ description CCTV gateway
+ ip address 192.168.40.1 255.255.255.0
+ ip access-group CCTV-IN in
+ no shutdown
+interface vlan 50
+ description GUEST gateway
+ ip address 192.168.50.1 255.255.255.0
+ ip access-group GUEST-IN in
+ no shutdown
+interface vlan 60
+ description SERVERS gateway
+ ip address 192.168.60.1 255.255.255.240
+ no shutdown
+interface vlan 99
+ description MGMT gateway
+ ip address 192.168.99.1 255.255.255.240
+ ip access-group MGMT-OUT out
+ no shutdown
+!
+! ---------- Uplink to edge router (routed port) ----------
+interface GigabitEthernet1/0/1
+ description Uplink to R1 G0/0/1
+ no switchport
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+!
+! ---------- Trunks to access switches ----------
+interface GigabitEthernet1/0/2
+ description Trunk to ACC-SW1 G0/1
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,20,30,99
+ switchport nonegotiate
+ no shutdown
+interface GigabitEthernet1/0/3
+ description Trunk to ACC-SW2 G0/1
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 30,40,50,99
+ switchport nonegotiate
+ no shutdown
+!
+! ---------- Server ports ----------
+interface range GigabitEthernet1/0/10 - 12
+ description Server farm (NVR / DNS-Web / Syslog-NTP)
+ switchport mode access
+ switchport access vlan 60
+ spanning-tree portfast
+ spanning-tree bpduguard enable
+ no shutdown
+!
+! ---------- Unused ports ----------
+interface range GigabitEthernet1/0/4 - 9 , GigabitEthernet1/0/13 - 24
+ description UNUSED
+ switchport mode access
+ switchport access vlan 999
+ shutdown
+!
+! ---------- Routing ----------
+router ospf 1
+ router-id 2.2.2.2
+ passive-interface default
+ no passive-interface GigabitEthernet1/0/1
+ network 10.0.0.0 0.0.0.3 area 0
+ network 192.168.10.0 0.0.0.255 area 0
+ network 192.168.20.0 0.0.0.63 area 0
+ network 192.168.30.0 0.0.0.255 area 0
+ network 192.168.40.0 0.0.0.255 area 0
+ network 192.168.50.0 0.0.0.255 area 0
+ network 192.168.60.0 0.0.0.15 area 0
+ network 192.168.99.0 0.0.0.15 area 0
+!
+! ---------- Logging & time ----------
+logging host 192.168.60.12
+ntp server 192.168.60.12
+!
+! ---------- Remote access (SSH only) ----------
+crypto key generate rsa general-keys modulus 2048
+ip ssh version 2
+line console 0
+ login local
+ exec-timeout 10 0
+line vty 0 15
+ login local
+ transport input ssh
+ access-class VTY-ACCESS in
+ exec-timeout 10 0
+!
+end
+write memory
